@@ -41,7 +41,8 @@ python -c "import tkinter; print(tkinter.TkVersion)"
    ```
 
 2. Pulsa **Agregar** o selecciona una fila y pulsa **Editar**.
-3. Elige el botón del mouse.
+3. Elige el botón del mouse en la lista o pulsa **Detectar botón** y haz clic
+   con el botón que quieras asignar; se seleccionará solo.
 4. Pulsa **Capturar combinación** y presiona la tecla o combinación deseada.
 5. Decide si quieres conservar también la función original del botón.
 6. Pulsa **Aceptar** y luego **Guardar**.

@@ -55,6 +55,85 @@ class ServiceTests(unittest.TestCase):
             service.set_mapping_enabled("x1", False)
             self.assertIsNone(service._resolve("x1"))
 
+    def test_profiles_are_isolated_and_persisted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            service = AppService(path)
+            service.set_mapping(Mapping("x1", ("ctrl", "c")))
+            service.create_profile("Word")
+            service.set_mapping(Mapping("x2", ("ctrl", "v")))
+            service.set_suppress_original(False)
+            service.set_mapping(Mapping("middle", ("ctrl", "z")))
+
+            reloaded = AppService(path)
+            self.assertEqual(reloaded.profiles(), ["General", "Word"])
+            self.assertEqual(reloaded.active_profile(), "Word")
+            self.assertEqual(len(reloaded.snapshot().mappings), 2)
+            self.assertFalse(reloaded.snapshot().suppress_original)
+
+            self.assertTrue(reloaded.set_active_profile("General"))
+            self.assertFalse(reloaded.set_active_profile("General"))
+            snapshot = reloaded.snapshot()
+            self.assertEqual(len(snapshot.mappings), 1)
+            self.assertEqual(snapshot.mapping_for("x1").keys, ("ctrl", "c"))
+            self.assertTrue(snapshot.suppress_original)
+
+    def test_duplicate_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = AppService(Path(directory) / "config.json")
+            service.set_mapping(Mapping("x1", ("ctrl", "c")))
+            service.duplicate_profile("General", "Para jugar")
+            self.assertEqual(service.active_profile(), "Para jugar")
+            self.assertEqual(
+                service.snapshot().mapping_for("x1").keys,
+                ("ctrl", "c"),
+            )
+            service.set_mapping(Mapping("x1", ("ctrl", "v")))
+            service.set_active_profile("General")
+            self.assertEqual(
+                service.snapshot().mapping_for("x1").keys,
+                ("ctrl", "c"),
+            )
+
+    def test_profile_mapping_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = AppService(Path(directory) / "config.json")
+            service.create_profile("Word", activate=False)
+            service.set_mapping(
+                Mapping("x1", ("ctrl", "v")),
+                "Word",
+            )
+            self.assertIsNone(service.snapshot().mapping_for("x1"))
+            service.set_active_profile("Word")
+            self.assertEqual(
+                service.snapshot().mapping_for("x1").keys,
+                ("ctrl", "v"),
+            )
+
+    def test_rename_and_delete_profiles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = AppService(Path(directory) / "config.json")
+            service.create_profile("Word")
+            self.assertEqual(
+                service.rename_profile("Word", "Microsoft Word"),
+                "Microsoft Word",
+            )
+            self.assertEqual(service.active_profile(), "Microsoft Word")
+            self.assertTrue(service.delete_profile("Microsoft Word"))
+            self.assertEqual(service.profiles(), ["General"])
+            self.assertEqual(service.active_profile(), "General")
+            with self.assertRaises(ValueError):
+                service.delete_profile("General")
+            with self.assertRaises(ValueError):
+                service.create_profile("General")
+
+    def test_profile_names_are_unique_ignoring_case(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = AppService(Path(directory) / "config.json")
+            service.create_profile("Word")
+            with self.assertRaises(ValueError):
+                service.create_profile("word")
+
 
 if __name__ == "__main__":
     unittest.main()

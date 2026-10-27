@@ -128,7 +128,7 @@ def run_app(args: argparse.Namespace) -> int:
 
     service = AppService()
     hook_error: str | None = None
-    actions: queue.Queue[str] = queue.Queue()
+    actions: queue.Queue[tuple[str, str | None]] = queue.Queue()
     tray: TrayIcon | None = None
     ipc_server: ipc.IpcServer | None = None
     root: tk.Tk | None = None
@@ -172,16 +172,18 @@ def run_app(args: argparse.Namespace) -> int:
         window = AppWindow(
             root,
             service,
-            on_quit=lambda: actions.put("quit"),
+            on_quit=lambda: actions.put(("quit", None)),
             tray_available=False,
             hook_error=hook_error,
         )
 
         try:
             tray = TrayIcon(
-                on_show=lambda: actions.put("show"),
-                on_quit=lambda: actions.put("quit"),
+                on_show=lambda: actions.put(("show", None)),
+                on_quit=lambda: actions.put(("quit", None)),
                 icon_file=paths.icon_path(),
+                profiles=service.profile_summary,
+                on_profile=lambda name: actions.put(("profile", name)),
             )
             tray.start()
             window.set_tray_available(True)
@@ -191,7 +193,7 @@ def run_app(args: argparse.Namespace) -> int:
 
         try:
             ipc_server = ipc.IpcServer(
-                actions.put,
+                lambda command: actions.put((command, None)),
                 paths.runtime_path(),
             )
             ipc_server.start()
@@ -204,18 +206,24 @@ def run_app(args: argparse.Namespace) -> int:
                 return
             try:
                 while True:
-                    command = actions.get_nowait()
+                    command, value = actions.get_nowait()
                     if command == "show":
                         window.show()
                     elif command == "quit":
                         shutdown()
                         return
+                    elif command == "profile" and value is not None:
+                        try:
+                            if service.set_active_profile(value):
+                                window.profile_changed(value)
+                        except Exception:
+                            log.exception("No se pudo cambiar de perfil")
             except queue.Empty:
                 pass
             root.after(100, process_actions)
 
         def handle_signal(_signum, _frame) -> None:
-            actions.put("quit")
+            actions.put(("quit", None))
 
         try:
             signal.signal(signal.SIGINT, handle_signal)

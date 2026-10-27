@@ -140,6 +140,7 @@ class MouseHook:
         self._ready = threading.Event()
         self._error: BaseException | None = None
         self._suppressed: set[str] = set()
+        self._capture: Callable[[str], None] | None = None
         self._lock = threading.Lock()
 
     @property
@@ -152,6 +153,7 @@ class MouseHook:
         self._ready.clear()
         self._error = None
         self._suppressed.clear()
+        self._capture = None
         self._trigger_queue = queue.Queue()
         self._worker = threading.Thread(
             target=self._trigger_worker,
@@ -174,6 +176,8 @@ class MouseHook:
 
     def stop(self) -> None:
         thread = self._thread
+        with self._lock:
+            self._capture = None
         if thread is not None:
             if self._thread_id:
                 user32, _ = _api()
@@ -184,6 +188,23 @@ class MouseHook:
         self._thread = None
         self._thread_id = None
         self._stop_worker()
+
+    def capture_next(self, callback: Callable[[str], None]) -> bool:
+        """Registra el próximo botón pulsado y lo entrega a ``callback``.
+
+        Devuelve ``False`` si el escucha global no está en marcha, en cuyo
+        caso no se puede detectar ningún botón.
+        """
+        if not self.running:
+            return False
+        with self._lock:
+            self._capture = callback
+            self._suppressed.clear()
+        return True
+
+    def cancel_capture(self) -> None:
+        with self._lock:
+            self._capture = None
 
     def _trigger_worker(self) -> None:
         while True:
@@ -265,6 +286,24 @@ class MouseHook:
                 ).contents
                 button = extract_button(message, int(info.mouseData))
                 if button is not None:
+                    capture = None
+                    if message in (WM_MBUTTONDOWN, WM_XBUTTONDOWN):
+                        with self._lock:
+                            if self._capture is not None:
+                                capture = self._capture
+                                self._capture = None
+                                self._suppressed.clear()
+                    if capture is not None:
+                        try:
+                            capture(button)
+                        except Exception:
+                            log.exception(
+                                "Error notificando el botón detectado"
+                            )
+                        return 1
+                    with self._lock:
+                        if self._capture is not None:
+                            return 1
                     if message in (WM_MBUTTONDOWN, WM_XBUTTONDOWN):
                         binding = self._resolve(button)
                         if binding is not None:

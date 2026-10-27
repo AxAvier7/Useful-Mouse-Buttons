@@ -28,11 +28,14 @@ LR_SHARED = 0x00008000
 IDI_APPLICATION = 32512
 MF_STRING = 0x00000000
 MF_SEPARATOR = 0x00000800
+MF_CHECKED = 0x00000008
+MF_POPUP = 0x00000010
 TPM_RIGHTBUTTON = 0x0002
 TPM_RETURNCMD = 0x0100
 TPM_NONOTIFY = 0x0080
 MENU_SHOW = 1001
 MENU_QUIT = 1002
+MENU_PROFILE_BASE = 2000
 ICON_ID = 1
 CALLBACK_MESSAGE = WM_APP + 1
 LRESULT = ctypes.c_ssize_t
@@ -216,10 +219,14 @@ class TrayIcon:
         on_show: Callable[[], None],
         on_quit: Callable[[], None],
         icon_file: Path | None = None,
+        profiles: Callable[[], tuple[list[str], str]] | None = None,
+        on_profile: Callable[[str], None] | None = None,
     ) -> None:
         self._on_show = on_show
         self._on_quit = on_quit
         self._icon_file = icon_file
+        self._profiles = profiles
+        self._on_profile = on_profile
         self._thread: threading.Thread | None = None
         self._ready = threading.Event()
         self._error: BaseException | None = None
@@ -361,8 +368,10 @@ class TrayIcon:
         if not menu:
             return
         command = 0
+        profile_commands: dict[int, str] = {}
         try:
             user32.AppendMenuW(menu, MF_STRING, MENU_SHOW, "Abrir configuración")
+            self._append_profile_menu(menu, profile_commands)
             user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
             user32.AppendMenuW(menu, MF_STRING, MENU_QUIT, "Salir")
             command = user32.TrackPopupMenu(
@@ -381,6 +390,53 @@ class TrayIcon:
             self._invoke(self._on_show)
         elif command == MENU_QUIT:
             self._invoke(self._on_quit)
+        elif command in profile_commands and self._on_profile is not None:
+            name = profile_commands[command]
+            self._invoke(lambda: self._on_profile(name))
+
+    def _append_profile_menu(
+        self,
+        menu,
+        profile_commands: dict[int, str],
+    ):
+        user32, _, _ = _api()
+        if self._profiles is None:
+            return None
+        try:
+            names, active = self._profiles()
+        except Exception:
+            log.exception("No se pudieron obtener los perfiles")
+            return None
+        if not names:
+            return None
+        submenu = user32.CreatePopupMenu()
+        if not submenu:
+            return None
+        attached = False
+        try:
+            for index, name in enumerate(names):
+                command_id = MENU_PROFILE_BASE + index
+                flags = MF_STRING
+                if name == active:
+                    flags |= MF_CHECKED
+                user32.AppendMenuW(
+                    submenu,
+                    flags,
+                    command_id,
+                    name.replace("&", "&&"),
+                )
+                profile_commands[command_id] = name
+            user32.AppendMenuW(
+                menu,
+                MF_POPUP | MF_STRING,
+                submenu,
+                "Perfil",
+            )
+            attached = True
+            return submenu
+        finally:
+            if not attached:
+                user32.DestroyMenu(submenu)
 
     def _invoke(self, action: Callable[[], None]) -> None:
         try:
